@@ -14,7 +14,17 @@ spring:
             - id: pre-retrieval-service
               uri: ${PRE_RETRIEVAL_SERVICE_URL:http://localhost:8084}
               predicates:
-                - Path=/api/query/**
+                - Path=/api/query/**,/api/retrieval/**
+
+            - id: ingest-static
+              uri: ${INGEST_STATIC_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/ingestion/static/**
+
+            - id: ingest-dynamic
+              uri: ${INGEST_DYNAMIC_URL:http://localhost:8083}
+              predicates:
+                - Path=/api/ingestion/dynamic/**
 
 server:
   port: ${SERVER_PORT:8080}

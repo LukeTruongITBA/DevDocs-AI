@@ -1,6 +1,59 @@
 # DevDocs AI
 
-Version-aware retrieval-augmented assistant for Java and Spring developers.
+Version-aware retrieval-augmented (RAG) assistant for Java and Spring developers. Epic 1 (RAG), individual project.
+
+## At a glance
+
+| | |
+|---|---|
+| **Scope delivered** | Task 1 of Stories 1–4: PDF ingestion, internet ingestion, safe metadata filtering, cross-encoder reranking |
+| **Status and evidence** | [docs/epic1-task1-status.md](docs/epic1-task1-status.md): every acceptance criterion and baseline item, with its evidence |
+| **Demo** | [docs/demo-runbook.md](docs/demo-runbook.md) and [postman/DevDocs-Epic1-Task1-Demo.postman_collection.json](postman/DevDocs-Epic1-Task1-Demo.postman_collection.json) |
+| **Stack** | Java 21, Spring Boot 4, Spring Cloud Gateway + Eureka, PostgreSQL 17 + pgvector 0.8, Ollama `nomic-embed-text` (768-dim), TEI cross-encoder, Docker Compose |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    client["Client: Postman / UI"] --> gw["API gateway :8080"]
+    gw --> st["ingest-static<br/>Story 1: PDF"]
+    gw --> dy["ingest-dynamic<br/>Story 2: web, PDF, repo"]
+    gw --> pre["pre-retrieval-service<br/>Story 3: filters<br/>Story 4: rerank"]
+    gw --> doc["document-service<br/>documents, versions"]
+    dy --> doc
+    pre --> post["post-retrieval-service<br/>grounded answer (LLM)"]
+    st --> db[("PostgreSQL + pgvector<br/>chunks.embedding_ollama VECTOR(768)")]
+    dy --> db
+    pre --> db
+    st -.-> ol["Ollama (host)<br/>embeddings"]
+    dy -.-> ol
+    pre -.-> ol
+    pre -.-> rr["reranker (TEI)<br/>pinned cross-encoder"]
+    eu["Eureka"] --- gw
+```
+
+## Quickstart
+
+1. Install Docker Desktop and Ollama, then pull the embedding model: `ollama pull nomic-embed-text:137m-v1.5-fp16`.
+2. Copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` (plus the LLM keys only if you use `/api/query/answer`). Never commit `.env`.
+3. Start the stack: `docker compose up -d --build`. On first start the reranker downloads its pinned model (about 0.5 GB).
+4. Apply the migrations in `database/migrations` (V1–V4) with `psql --single-transaction`; see [docs/ollama-embedding.md](docs/ollama-embedding.md).
+5. Check that the stack works with the demo collection: `node postman/run-collection.mjs postman/DevDocs-Epic1-Task1-Demo.postman_collection.json --var tablePdfPath=<pdf> --var twoColumnPdfPath=<pdf>`.
+
+## Task 1 evidence per story
+
+| Story / task | Record | Demo steps |
+|---|---|---|
+| Story 1 Task 1, PDF ingestion | [docs/story1-task1-manual-review.md](docs/story1-task1-manual-review.md) | 1.1–1.3 |
+| Story 2 Task 1, Internet ingestion | [docs/story2-task1-implementation.md](docs/story2-task1-implementation.md) | 2.1–2.3 |
+| Story 3 Task 1, Safe metadata filtering | [docs/story3-task1-metadata-filtering.md](docs/story3-task1-metadata-filtering.md) and [its Postman collection](postman/DevDocs-Story3-Metadata-Filters.postman_collection.json) | 3.1–3.5 |
+| Story 4 Task 1, Cross-encoder reranker | [docs/story4-task1-reranker.md](docs/story4-task1-reranker.md) and [benchmark](data/evaluation/rerank_benchmark_2026-11-27.json) | 4.1–4.2 |
+
+Running the full stack also starts the `reranker` service: the TEI CPU image plus a pinned cross-encoder, downloaded on first start, which uses about 3.6 GB RAM. Ollama must be running on the host with `nomic-embed-text:137m-v1.5-fp16` pulled.
+
+---
+
+# Detailed reference
 
 ## PDF and web ingestion
 
@@ -41,19 +94,6 @@ The compose file reads `.env` from the project root. Copy `.env.example` to `.en
 | `POSTGRES_PASSWORD` | unset in example | Set a local database password in `.env`. |
 
 Embeddings use two independent vector columns. Ollama `nomic-embed-text` (768 dims) is written to `chunks.embedding_ollama VECTOR(768)`; this is the default, and `compose.yaml` uses it. Gemini `gemini-embedding-001` (1536 dims) stays in `chunks.embedding VECTOR(1536)`. Migration `V4__add_ollama_embedding_column.sql` adds the Ollama column additively; see [docs/ollama-embedding.md](docs/ollama-embedding.md). Each provider validates its own dimension count, and pre-retrieval routes queries to the matching column.
-
-## Story status (2026-11-27)
-
-| Story / task | Record |
-|---|---|
-| Story 1 Task 1, PDF ingestion (re-verified under Ollama) | [docs/story1-task1-manual-review.md](docs/story1-task1-manual-review.md) |
-| Story 2 Task 1, Internet ingestion (production batch under Ollama) | [docs/story2-task1-implementation.md](docs/story2-task1-implementation.md) |
-| Story 3 Task 1, Safe metadata filtering (with Postman collection) | [docs/story3-task1-metadata-filtering.md](docs/story3-task1-metadata-filtering.md) |
-| Story 4 Task 1, Cross-encoder reranker (golden-set benchmark) | [docs/story4-task1-reranker.md](docs/story4-task1-reranker.md) |
-
-The per-task acceptance and baseline checklist, review record and known deviations are in [docs/epic1-task1-status.md](docs/epic1-task1-status.md).
-
-Running the full stack also starts the `reranker` service: the TEI CPU image plus a pinned cross-encoder, downloaded on first start, which uses about 3.6 GB RAM. Ollama must be running on the host with `nomic-embed-text:137m-v1.5-fp16` pulled.
 
 ## Running tests
 

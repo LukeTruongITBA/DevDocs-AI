@@ -1,0 +1,877 @@
+{
+  "info": {
+    "name": "DevDocs AI - Epic 1 Task 1 demo (Stories 1-4)",
+    "description": "End-to-end demo of Task 1 of Stories 1-4 through the API gateway (port 8080). Follow docs/demo-runbook.md. Set tablePdfPath and twoColumnPdfPath to the local sample PDFs before running.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "tablePdfPath",
+      "value": "C:/path/to/compliance_responsibilities.pdf"
+    },
+    {
+      "key": "tableDocId",
+      "value": "9"
+    },
+    {
+      "key": "tableVersionId",
+      "value": "8"
+    },
+    {
+      "key": "twoColumnPdfPath",
+      "value": "C:/path/to/acl-L16-1570.pdf"
+    },
+    {
+      "key": "twoColumnDocId",
+      "value": "10"
+    },
+    {
+      "key": "twoColumnVersionId",
+      "value": "9"
+    },
+    {
+      "key": "oracleDocId",
+      "value": "12"
+    },
+    {
+      "key": "mkdocsDocId",
+      "value": "13"
+    },
+    {
+      "key": "mkdocsVersionId",
+      "value": "12"
+    }
+  ],
+  "item": [
+    {
+      "name": "Story 1 Task 1 - PDF ingestion",
+      "item": [
+        {
+          "name": "1.1 Table PDF re-ingest is idempotent",
+          "request": {
+            "description": "compliance_responsibilities.pdf (table sample). Already ingested, so the service matches every chunk by checksum and creates no duplicates.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{tablePdfPath}}"
+                },
+                {
+                  "key": "documentId",
+                  "type": "text",
+                  "value": "{{tableDocId}}"
+                },
+                {
+                  "key": "versionId",
+                  "type": "text",
+                  "value": "{{tableVersionId}}"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/ingestion/static/pdf",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "ingestion",
+                "static",
+                "pdf"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "pm.test('no duplicates: alreadyIngested=true, 5 chunks', () => { const p = json().persistence || {}; if (p.alreadyIngested !== true || p.chunkCount !== 5) fail(JSON.stringify(p)); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.2 Two-column PDF re-ingest is idempotent",
+          "request": {
+            "description": "ACL L16-1570 (two-column sample).",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{twoColumnPdfPath}}"
+                },
+                {
+                  "key": "documentId",
+                  "type": "text",
+                  "value": "{{twoColumnDocId}}"
+                },
+                {
+                  "key": "versionId",
+                  "type": "text",
+                  "value": "{{twoColumnVersionId}}"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/ingestion/static/pdf",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "ingestion",
+                "static",
+                "pdf"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "pm.test('no duplicates: alreadyIngested=true, 39 chunks', () => { const p = json().persistence || {}; if (p.alreadyIngested !== true || p.chunkCount !== 39) fail(JSON.stringify(p)); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1.3 Every chunk carries the full metadata schema",
+          "request": {
+            "description": "Query the two-column paper; each chunk shows doc_id, version, source, page, chunk_index, checksum.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"How is the text segmented into columns?\",\n  \"topK\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query/retrieve?filter=document_id:eq:{{twoColumnDocId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query",
+                "retrieve"
+              ],
+              "query": [
+                {
+                  "key": "filter",
+                  "value": "document_id:eq:{{twoColumnDocId}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "all('all six metadata fields present', (x) => ['doc_id','version','source','page','chunk_index','checksum'].every((k) => x.metadata[k] !== undefined && x.metadata[k] !== null));",
+                  "all('page is a positive PDF page', (x) => Number.isInteger(x.metadata.page) && x.metadata.page > 0);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Story 2 Task 1 - Internet ingestion",
+      "item": [
+        {
+          "name": "2.1 Batch: failing source is isolated, the rest continue",
+          "request": {
+            "description": "Web page, remote PDF and pinned MkDocs repo docs, with a deliberately failing .invalid source first. Already ingested sources are skipped (idempotent).",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sources\": [\n    {\n      \"websiteUrl\": \"https://story2-task1-source-failure.invalid/docs/\",\n      \"explicitVersion\": \"1\"\n    },\n    {\n      \"websiteUrl\": \"https://docs.spring.io/spring-framework/reference/core.html\",\n      \"explicitVersion\": \"7.1.0\"\n    },\n    {\n      \"websiteUrl\": \"https://docs.oracle.com/javaee/6/firstcup/doc/firstcup.pdf\",\n      \"explicitVersion\": \"1\"\n    },\n    {\n      \"websiteUrl\": \"https://github.com/mkdocs/mkdocs/tree/2862536793b3c67d9d83c33e0dd6d50a791928f8/docs/user-guide\",\n      \"explicitVersion\": \"2862536793b3c67d9d83c33e0dd6d50a791928f8\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/ingestion/dynamic/batch",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "ingestion",
+                "dynamic",
+                "batch"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "pm.test('4 sources: 1 failed, 3 succeeded', () => { const b = json(); if (b.sourceCount !== 4 || b.failed !== 1 || b.succeeded !== 3) fail(JSON.stringify({ s: b.sourceCount, ok: b.succeeded, ko: b.failed })); });",
+                  "pm.test('the failure is the .invalid source and later sources still ran', () => { const r = json().results; if (r[0].succeeded || !r.slice(1).every((x) => x.succeeded)) fail(JSON.stringify(r.map((x) => x.succeeded))); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.2 Remote PDF chunks keep source URL, fetch date and page",
+          "request": {
+            "description": "Oracle firstcup.pdf: source_url, UTC fetch_date and the original PDF page number are in the metadata.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"What will I build in this tutorial?\",\n  \"topK\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query/retrieve?filter=document_id:eq:{{oracleDocId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query",
+                "retrieve"
+              ],
+              "query": [
+                {
+                  "key": "filter",
+                  "value": "document_id:eq:{{oracleDocId}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "all('source_url + fetch_date + pdf_page_number', (x) => x.metadata.source_url && /Z$/.test(x.metadata.fetch_date) && Number.isInteger(x.metadata.page.pdf_page_number));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2.3 Repository docs chunks are clean of boilerplate",
+          "request": {
+            "description": "MkDocs user guide from GitHub: no navigation, cookie or \"edit on GitHub\" text in the retrieved chunks.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"How do I deploy my docs to GitHub Pages?\",\n  \"topK\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query/retrieve?filter=document_id:eq:{{mkdocsDocId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query",
+                "retrieve"
+              ],
+              "query": [
+                {
+                  "key": "filter",
+                  "value": "document_id:eq:{{mkdocsDocId}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "all('no boilerplate markers', (x) => !/accept (all )?cookies|skip to (main )?content|edit (this page )?on github/i.test(x.content));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Story 3 Task 1 - Safe metadata filtering",
+      "item": [
+        {
+          "name": "3.1 Null filter keeps the standard flow",
+          "request": {
+            "description": "No filter parameters: version-scoped search, appliedFilter is null.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"How do I configure the theme?\",\n  \"versionId\": \"{{mkdocsVersionId}}\",\n  \"topK\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query/retrieve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query",
+                "retrieve"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "pm.test('appliedFilter is null', () => { if (json().appliedFilter !== null) fail(); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.2 AND: source_type=WEB AND document_id in (Oracle, MkDocs)",
+          "request": {
+            "description": "Default filterMode=AND.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"How do I configure the theme?\",\n  \"topK\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query/retrieve?filter=source_type:eq:WEB&filter=document_id:in:{{oracleDocId}},{{mkdocsDocId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query",
+                "retrieve"
+              ],
+              "query": [
+                {
+                  "key": "filter",
+                  "value": "source_type:eq:WEB"
+                },
+                {
+                  "key": "filter",
+                  "value": "document_id:in:{{oracleDocId}},{{mkdocsDocId}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "const ids = [pm.variables.get('oracleDocId'), pm.variables.get('mkdocsDocId')];",
+                  "all('WEB and in the list', (x) => x.metadata.source_type === 'WEB' && ids.includes(String(x.documentId)));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.3 OR: two-column paper OR MkDocs",
+          "request": {
+            "description": "filterMode=OR.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"How is the document text segmented?\",\n  \"topK\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query/retrieve?filter=document_id:eq:{{twoColumnDocId}}&filter=document_id:eq:{{mkdocsDocId}}&filterMode=OR",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query",
+                "retrieve"
+              ],
+              "query": [
+                {
+                  "key": "filter",
+                  "value": "document_id:eq:{{twoColumnDocId}}"
+                },
+                {
+                  "key": "filter",
+                  "value": "document_id:eq:{{mkdocsDocId}}"
+                },
+                {
+                  "key": "filterMode",
+                  "value": "OR"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "const ids = [pm.variables.get('twoColumnDocId'), pm.variables.get('mkdocsDocId')];",
+                  "all('matches one OR branch', (x) => ids.includes(String(x.documentId)));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.4 Invalid filter returns 400 listing the valid fields",
+          "request": {
+            "description": "content is not whitelisted; page needs a positive integer.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"anything\",\n  \"topK\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query/retrieve?filter=content:eq:password&filter=page:eq:abc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query",
+                "retrieve"
+              ],
+              "query": [
+                {
+                  "key": "filter",
+                  "value": "content:eq:password"
+                },
+                {
+                  "key": "filter",
+                  "value": "page:eq:abc"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(400);",
+                  "pm.test('both errors reported', () => { if (json().details.length !== 2) fail(JSON.stringify(json().details)); });",
+                  "pm.test('valid fields listed', () => { const f = json().validFields; if (!f.source_type || !f.page || !f.fetch_date) fail(); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3.5 SQL injection text stays a bound value",
+          "request": {
+            "description": "The value is bound, never concatenated: it matches nothing.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"anything\",\n  \"topK\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query/retrieve?filter=version:eq:1' OR '1'='1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query",
+                "retrieve"
+              ],
+              "query": [
+                {
+                  "key": "filter",
+                  "value": "version:eq:1' OR '1'='1"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "pm.test('no rows', () => { if (json().results.length !== 0) fail(); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Story 4 Task 1 - Cross-encoder reranker",
+      "item": [
+        {
+          "name": "4.1 Retrieve top-20, rerank to top-5 with the pinned cross-encoder",
+          "request": {
+            "description": "The response reports the strategy, the pinned model, candidates and latency.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"How do I deploy my docs to GitHub Pages?\",\n  \"versionId\": \"{{mkdocsVersionId}}\",\n  \"topK\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query/retrieve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query",
+                "retrieve"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "pm.test('cross-encoder ran on 20 candidates, 5 returned', () => { const r = json().reranking; if (r.strategy !== 'cross-encoder' || r.candidates !== 20 || r.returned !== 5) fail(JSON.stringify(r)); });",
+                  "pm.test('model pinned to a revision', () => { if (!/@1427fd652930e4ba29e8149678df786c240d8825$/.test(json().reranking.model)) fail(json().reranking.model); });",
+                  "pm.test('order changed vs vector order', () => { const b = json(); if (b.rerankedResults.every((x, i) => x.chunk.id === b.results[i].id)) fail('identical order'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Story 4 Task 1 - fallback [manual]",
+      "description": "Run \"docker stop devdocs-reranker\" first, then this request, then \"docker start devdocs-reranker\".",
+      "item": [
+        {
+          "name": "4.2 Reranker down: original vector order is kept",
+          "request": {
+            "description": "Requires the reranker container to be stopped.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"How do I deploy my docs to GitHub Pages?\",\n  \"versionId\": \"{{mkdocsVersionId}}\",\n  \"topK\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query/retrieve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query",
+                "retrieve"
+              ],
+              "query": []
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "",
+                  "const fail = (m) => { throw new Error(m); };",
+                  "const json = () => pm.response.json();",
+                  "const status = (code) => pm.test('HTTP ' + code, () => { if (pm.response.code !== code) fail('got ' + pm.response.code + ': ' + pm.response.text().slice(0, 200)); });",
+                  "const all = (label, pred) => pm.test(label, () => {",
+                  "  const r = json().results; if (!Array.isArray(r) || r.length === 0) fail('expected at least one result');",
+                  "  r.forEach((x, i) => { if (!pred(x)) fail('result #' + i + ' (chunk ' + x.id + ') does not match'); });",
+                  "});",
+                  "const pageOf = (x) => x.pageNumber ?? (x.metadata && x.metadata.page && x.metadata.page.pdf_page_number);",
+                  "",
+                  "status(200);",
+                  "pm.test('fallback strategy', () => { if (json().reranking.strategy !== 'vector-order') fail(JSON.stringify(json().reranking)); });",
+                  "pm.test('top-5 equals vector order', () => { const b = json(); if (!b.rerankedResults.every((x, i) => x.chunk.id === b.results[i].id)) fail(); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
