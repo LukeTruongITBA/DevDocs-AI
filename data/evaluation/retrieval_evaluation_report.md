@@ -1,5 +1,7 @@
 # Retrieval Evaluation Report
 
+> **Superseded (historical record).** This report measured the **previous** pipeline on 2026-11-24: Gemini 1536-dim embeddings and a heuristic reranker (0.7 × cosine + 0.3 × keyword overlap). The current pipeline uses Ollama 768-dim embeddings and a pinned cross-encoder. Its results on the same 30 questions are in [docs/story4-task1-reranker.md](../../docs/story4-task1-reranker.md#7-verification-on-the-live-system) (MRR 0.577 → 0.978). The numbers differ because both the embedding model and the reranker changed.
+
 ## 1. Evaluation Overview
 
 - **Project:** DevDocs AI
@@ -19,8 +21,7 @@ The evaluation compares retrieval rankings before and after the Reranking stage.
 - **Recall@10:** Number of relevant chunks found in the first 10 results divided by the total number of relevant chunks.
 - **MRR (Mean Reciprocal Rank):** Average reciprocal rank of the first relevant result across all questions. If no relevant result is found, the reciprocal rank is zero.
 
-The relevance comparison uses chunk IDs from
-elevant_chunk_ids and result IDs returned by the API.
+The relevance comparison uses chunk IDs from `relevant_chunk_ids` and result IDs returned by the API.
 
 ## 3. Aggregate Results
 

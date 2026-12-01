@@ -1,5 +1,7 @@
 # Story 1 – Task 1: Manual PDF chunk review
 
+> **Evidence annex** to [Story 1 – Task 1: PDF ingestion](story1-task1-pdf-ingestion.md), which is the main record (criteria, design, tests, baseline). This annex holds the 20-chunk manual review (acceptance criterion 5) and the Ollama re-verification.
+
 Review date: 2026-11-26
 
 ## Sample and selection

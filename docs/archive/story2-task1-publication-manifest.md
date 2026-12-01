@@ -1,5 +1,7 @@
 # Story 2 Task 1 publication manifest
 
+> **Archived (historical).** This was a pre-publication checklist written on 2026-11-26, before Story 2 Task 1 was committed. The work has since been committed (`9d41e43` and later) and pushed to `main`. The current record is [docs/story2-task1-implementation.md](../story2-task1-implementation.md).
+
 This manifest identifies the files intended for a reviewed Story 2 Task 1
 publication. It is preparatory only: no files have been staged, committed, or
 pushed.

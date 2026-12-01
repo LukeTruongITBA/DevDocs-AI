@@ -1,124 +1,51 @@
-# Story 2 - Task 1: Internet ingestion
+# Story 2 – Task 1: Internet ingestion
 
-## Professor's Acceptance Criteria
+> **Status:** all 4 acceptance criteria are met and verified on the live system. Baseline: met, except the Product Owner demonstration (pending).
+> **Services:** `ingest-dynamic` (port 8083, via the gateway at `/api/ingestion/dynamic/**`) and `document-service` (8081). **Last verified:** 2026-12-02.
 
-1. "A web page, a remote PDF and one third-party repository's docs are ingested successfully."
-2. "Boilerplate (navigation, footers, cookie banners) is removed."
-3. "Source URL and fetch date are stored in the metadata."
-4. "One failed source is logged and does not stop the rest of the batch."
+## 1. Summary
 
-## Implementation and limits
+One batch request can ingest web pages, remote PDF files and third-party repository documentation (public GitHub). The service strips boilerplate, records the source URL and fetch date in every chunk's metadata, embeds the chunks with the local Ollama model, and stores them in pgvector. Each source in a batch is isolated: a failing source is logged, reported in the response, and does not stop the others.
 
-The dynamic service supports path-scoped HTML crawling, direct PDF download and PDFBox text extraction, public GitHub `tree` and `blob` documentation URLs, and `POST /api/ingestion/dynamic/batch` with per-source outcomes.
+## 2. Acceptance criteria and evidence
 
-The default usage bounds are:
+| # | Criterion (professor) | How it is met | Evidence |
+|---|---|---|---|
+| 1 | A web page, a remote PDF and one third-party repository's docs are ingested successfully | One crawler path handles all three: HTML crawling, a direct `.pdf` URL (parsed with PDFBox page by page), and a GitHub `tree`/`blob` URL | Spring `core.html` (1 chunk), Oracle `firstcup.pdf` (115 chunks), MkDocs `docs/user-guide` at a pinned commit (123 chunks); §7; demo step 2.1 |
+| 2 | Boilerplate (navigation, footers, cookie banners) is removed | `HtmlContentExtractor` drops `nav/header/footer/aside/form`, scripts and styles, and cookie or consent elements. It then keeps `main`, `article` or the body. In PDFs, standalone printed page numbers are skipped | `shouldExtractContentFromMainAndRemoveUnwantedElements` (cookie and consent fixtures); marker search over the 239 stored chunks (§7); demo step 2.3 |
+| 3 | Source URL and fetch date are stored in the metadata | `source_url` and a UTC `fetch_date` are written at the metadata root and inside `page`. Remote PDFs also keep `pdf_page_number` | `shouldRejectMissingFetchDate`, `shouldPersistPdfPageProvenanceWithAllRequiredMetadataFields`; all 239 chunks (§7); demo step 2.2 |
+| 4 | One failed source is logged and does not stop the rest of the batch | `ingestBatch` wraps each source on its own, logs a WARN for the failure, and records the outcome per source | `shouldContinueBatchAfterOneSourceFails`; live batch result `succeeded=3, failed=1` (§7); demo step 2.1 |
 
-| Setting | Default | Effect |
-|---|---:|---|
-| `INGESTION_MAX_PAGES` | 100 | Maximum HTML pages or repository documentation files per source. |
-| `INGESTION_REQUEST_TIMEOUT_SECONDS` | 20 | Timeout per outbound request. |
-| `INGESTION_MAX_BATCH_SOURCES` | 4 | Maximum independent sources in one batch. |
-| `INGESTION_MAX_EXTRACTED_CHARACTERS` | 100000 | Maximum combined extracted characters per source; exceeding it fails the source without persisting a partial result. |
-| `INGESTION_MAX_CHUNKS_PER_SOURCE` | 200 | Maximum chunks sent for one source. |
-| Response/file bytes | 5 MiB | Maximum HTML response, repository file, or PDF download. |
+## 3. Design
 
-The chunk defaults are `CHUNK_SIZE=1000` and `CHUNK_OVERLAP=200`. Embeddings now use local Ollama `nomic-embed-text` (768 dimensions, no per-token cost; see the Ollama section at the end). The cost figures in the rest of this paragraph are the original estimates for the legacy Gemini path (`models/gemini-embedding-001`, 1536 dimensions, batches of at most 64 chunks per API request). Three successful sources can therefore cause at most 12 embedding requests under the chunk cap. The hard extracted-character limit bounds these three sources to 300,000 characters total; the chunk cap also limits each source to 200 chunks. Actual billable token counts depend on Gemini tokenization and must be obtained from provider usage records. At the standard rate of $0.15 per million input tokens, 300,000 characters would cost about $0.045 if every character counted as one token; a rough four-characters-per-token estimate is about $0.011. These are estimates, not guaranteed billing bounds; pricing tier and tokenization can change them.
+- **Sources.**
+  - **HTML pages** are crawled within the starting host and path, up to `INGESTION_MAX_PAGES`.
+  - **A direct `.pdf` URL** must return a PDF content type or start with the `%PDF-` signature. It is extracted one physical page at a time, so each chunk maps to exactly one PDF page.
+  - **GitHub `…/tree/<ref>/<path>`** lists Markdown, MDX, reStructuredText, text and HTML files under that path through the GitHub tree API, then reads each raw file. If GitHub reports the listing as truncated, the source fails instead of being stored half-complete.
+- **A source succeeds only when it is complete.** An incomplete crawl, any size or character limit being exceeded, or a PDF that reaches the 5 MiB cap fails the source **before** anything is written.
+- **Persistence is create-only**, so existing content is never overwritten:
+  - A new source: the document and version are created after the embeddings succeed, then the chunks are inserted in one transaction.
+  - The same version with an identical snapshot checksum and identical chunk checksums is **skipped**. If only the vectors for the current embedding provider are missing, just those NULL vectors are filled; content and metadata are not touched.
+  - Every other case involving an existing source is an explicit **409 conflict**, and nothing is changed.
+- **Existing-source lookup** uses `GET /api/documents/web?sourceUri=…` on document-service, backed by the V2 unique index.
+- **Metadata.** Each chunk has the six shared fields (see [README](../README.md#metadata-contract)), plus `source_url`, `page_title` and `fetch_date`. For web content, `page` is an object `{type, url, title, fetch_date}`. A remote PDF adds `content_type: application/pdf` and `pdf_page_number`. SQL `page_number` stays NULL, as V3 requires for WEB rows.
 
-### Gemini diagnostics and bounded retry policy
+## 4. Configuration
 
-The production 429 boundary was established at the Gemini embedding request after Oracle PDF extraction and MkDocs crawling. The provider's exact quota or rate-limit cause remains unknown because the previous implementation retained only the HTTP status. `GeminiEmbeddingService` now records a bounded, sanitized diagnostic containing the status, provider error code/message when parseable, `Retry-After`, allowlisted rate-limit headers, and a provider request ID when present. Error bodies are bounded and sensitive fields such as API keys, authorization values, tokens, passwords, and secrets are redacted; raw bodies and request headers are never logged.
+| Variable | Default | Effect |
+|---|---|---|
+| `INGESTION_MAX_PAGES` | `100` | Maximum HTML pages or repository files per source |
+| `INGESTION_REQUEST_TIMEOUT_SECONDS` | `20` | Timeout for each outbound request |
+| `INGESTION_MAX_BATCH_SOURCES` | `4` | Maximum sources per batch request |
+| `INGESTION_MAX_EXTRACTED_CHARACTERS` | `100000` | Maximum extracted characters per source; exceeding it fails the source |
+| `INGESTION_MAX_CHUNKS_PER_SOURCE` | `200` | Maximum chunks per source |
+| *(fixed)* | 5 MiB | Maximum size of each HTML response, repository file or PDF |
+| `CHUNK_SIZE` / `CHUNK_OVERLAP` | `1000` / `200` | Chunking, shared with Story 1 |
+| `EMBEDDING_PROVIDER`, `OLLAMA_EMBEDDING_*` | Ollama, 768-dim | Embedding, shared with Story 1 |
 
-Retries remain disabled by default with `EMBEDDING_MAX_ATTEMPTS=1`. If provider evidence and an explicit operational decision justify retries, the bounded settings are `EMBEDDING_MAX_ATTEMPTS` (maximum 5), `EMBEDDING_INITIAL_BACKOFF_MILLIS`, `EMBEDDING_MAX_BACKOFF_MILLIS` (maximum 60 seconds), and `EMBEDDING_JITTER_RATIO` (0 to 1). Only 408, 425, 429, 500, 502, 503, and 504 are retryable; permanent client errors are not retried. A valid `Retry-After` value is honored within the configured maximum, exponential backoff is capped, and interruption restores the thread interrupt flag and aborts the batch. Source sequencing, failure isolation, persistence ordering, `models/gemini-embedding-001`, 1536 dimensions, and PostgreSQL `VECTOR(1536)` compatibility are unchanged. These diagnostics and tests do not establish that the provider issue is resolved; production ingestion remains blocked pending provider quota evidence and explicit approval.
+## 5. API and usage
 
-Remote PDFs are extracted one physical PDF page at a time with PDFBox. Blank pages produce no chunks; non-empty pages retain their original one-based PDF page number through chunking. The aggregate extracted-character limit is enforced across all extracted pages. Each resulting chunk therefore maps to exactly one source PDF page; chunk overlap is applied within that page and never crosses page boundaries.
-
-## Metadata and recovery
-
-New chunks retain the shared metadata fields `doc_id`, `version`, `source`, `page`, `chunk_index`, and `checksum`, and add `fetch_date` as an ISO-8601 UTC timestamp at the metadata root and in the page object. The source URL is recorded in `source` and `page.url`. For HTML and repository documentation, `page` remains the existing web object. For a remote PDF, the dynamic document remains `source_type=WEB` because V3 requires dynamic records to use that schema; its `page` object additionally contains `content_type: application/pdf` and `pdf_page_number` with the original one-based page number. The SQL `page_number` column remains NULL for dynamic PDF records to satisfy V3, while the JSON metadata preserves page provenance. Static PDF ingestion continues to store its one-based page as the numeric `page` value and SQL `page_number`.
-
-An unchanged version is skipped only if its version checksum matches and PostgreSQL contains the expected contiguous chunk indexes with matching content checksums. The service reads existing documents before writing and uses a create-only document request for a new source. If a source document already exists, a version whose content matches is either skipped (when every chunk has a vector for the configured provider) or has only its missing provider vectors filled. That fill applies when chunk content matches but, for example, `embedding_ollama` is NULL on a chunk first stored with Gemini. The fill updates only `WHERE embedding_ollama IS NULL`, and content, metadata and other vectors are never rewritten. Every other existing-source case produces an explicit conflict before embedding or persistence; content is never overwritten or chunk-replaced.
-
-**Recovery from a half-finished ingest.** Document creation, version creation and chunk insertion are separate calls. If chunk insertion fails after the version row exists, the version is left with zero chunks, and every later run for that source reports a conflict. This is deliberate: the service never deletes data on its own. To recover, confirm that the version has no chunks (`SELECT count(*) FROM chunks WHERE version_id = <id>` returns 0), delete that empty version, and also delete the document if it has no other versions. Then re-run the source. Each batch source is isolated from failures in other sources, while a partial/incomplete crawl itself is rejected before persistence rather than reported as successful.
-
-Eleven previously observed web chunks have no `fetch_date`; the former ingestion path did not record those timestamps. No historical values are fabricated or backfilled by this task.
-
-## Proposed production batch
-
-The selected GitHub source is limited to the `docs/user-guide` subtree because the complete `/docs` tree exceeds the 100,000-character cap and correctly fails as an incomplete source. It remains pinned to the verified immutable MkDocs commit `2862536793b3c67d9d83c33e0dd6d50a791928f8`:
-
-`https://github.com/mkdocs/mkdocs/tree/2862536793b3c67d9d83c33e0dd6d50a791928f8/docs/user-guide`
-
-Read-only production-crawler preflight at that commit returned 9 documentation files, 95,435 extracted characters, 123 chunks, and no failures. The top-level `/docs` scope returned a limit failure after the fetched content crossed 100,000 characters; it is not treated as successful.
-
-The complete proposed batch, in order, is:
-
-1. Deliberate failure: `https://story2-task1-source-failure.invalid/docs/`, explicit version `1`.
-2. Web page: `https://docs.spring.io/spring-framework/reference/core.html`, explicit version `7.1.0`; preflight 1 page, 909 characters, 1 chunk.
-3. Remote PDF candidate: `https://docs.oracle.com/javaee/6/firstcup/doc/firstcup.pdf`, explicit version `1`; the production crawler defaults this PDF source to version `1`. The original `download.oracle.com` URL returns a cross-origin redirect and is rejected. The direct candidate returned HTTP 200 with `application/pdf` and 744,452 bytes. Production-equivalent local preflight produced 50 physical pages, 47 retained non-empty pages, 82,365 normalized characters, 115 page-aware chunks, and no failures. Pages 10, 24, and 48 contained only standalone printed page numbers and are now treated as blank footer artifacts; physical page provenance remains one-based and later pages retain their original numbers. Page 1 contains genuine 89-character title metadata.
-4. Third-party repository docs: the pinned MkDocs `docs/user-guide` URL above, explicit version `2862536793b3c67d9d83c33e0dd6d50a791928f8`.
-
-The Spring page body contained 14,157 text characters before cleanup and 909 after cleanup. Text from its navigation/header/footer/aside elements was absent from the cleaned result and its title and main Spring prose were retained; the page had no visible cookie-selector content. Cookie-banner cleanup is verified by automated HTML fixtures. These preflight results demonstrate that each valid source fits current extraction/chunk limits. They are not persistence, embedding, or production-batch evidence. The batch is limited to four source requests; the failure source is first so later valid sources can demonstrate continuation.
-## Local verification
-
-The command `.\mvnw.cmd -f ingest-dynamic\pom.xml test` passed freshly on 2026-11-27: 126 tests, 0 failures, 0 errors, 0 skipped. The command `.\mvnw.cmd -f document-service\pom.xml test` passed with 15 tests, 0 failures, 0 errors, 0 skipped. The suites include PDF extraction page provenance, standalone-page-number cleanup, source conflict protection, metadata serialization, boilerplate cleanup, batch failure-isolation, configuration binding, bounded retry, interruption, and sanitized 429-diagnostic tests. Tests use local fixtures/mocks and do not prove production database persistence or Gemini embedding generation.
-
-Production ingestion was attempted once on 2026-11-26 under explicit approval; only the Spring source succeeded. Oracle and MkDocs failed during embedding with HTTP 429, and post-attempt database verification is recorded below. The separately approved targeted Oracle/MkDocs retry also returned HTTP 429 for both sources and left the database unchanged. No further retry, repair, or GitHub publication is authorized by this task.
-
-## Common Baseline
-
-1. "Code is peer-reviewed and merged to the main branch."
-2. "Automated tests pass, with at least one test for the success path and one for a failure path."
-3. "No secrets in the repository, and configuration is documented."
-4. "Errors and key events are logged."
-5. "The README or docs are updated, and the result is demonstrated to the product owner."
-
-GPT/Codex review is the project's accepted practical review process. Code review and local verification do not constitute GitHub publication or Product Owner acceptance. No Product Owner demonstration or acceptance is claimed here.
-## Evidence-based checklist (status as of 2026-11-27)
-
-The detailed records below are kept as history. The production evidence is in *Production ingestion under Ollama (2026-11-27)* at the end of this file.
-
-### Professor acceptance criteria
-
-- [x] **AC1, three source types ingested:** web page (Spring `core.html`), remote PDF (Oracle `firstcup.pdf`, 115 chunks) and third-party repository docs (pinned MkDocs `docs/user-guide`, 123 chunks) are persisted with Ollama vectors.
-- [x] **AC2, boilerplate removed:** navigation, header, footer, aside, forms, scripts/styles, cookie/consent selectors and standalone PDF page numbers are removed (fixtures). Marker searches over the 239 persisted chunks found no cookie, skip-nav or "edit on GitHub" text.
-- [x] **AC3, source URL and fetch date in metadata:** every Story 2 chunk has `source_url` and a UTC `fetch_date` at the root and in `page`. Remote PDFs also keep `pdf_page_number`.
-- [x] **AC4, failed source isolated:** in the live batch the `.invalid` source failed first, was logged at WARN, and the three later sources still succeeded (`succeeded=3, failed=1`).
-
-### Common Baseline
-
-- [x] **1. Reviewed and merged to `main`:** committed in `9d41e43` and later fixes, and pushed to `origin/main`. An independent review (see [epic1-task1-status.md](epic1-task1-status.md)) found no blockers, and its findings were fixed.
-- [x] **2. Automated tests:** ingest-dynamic 139/139 and document-service 17/17 pass, covering success and failure paths.
-- [x] **3. No secrets; configuration documented:** `.env` is ignored; the configuration is in `.env.example`, the README and this record.
-- [x] **4. Errors and key events logged:** crawler, fetcher, batch, persistence and controller paths emit sanitized events.
-- [ ] **5. Docs updated and demonstrated to the Product Owner:** the docs are updated; the demonstration has not been performed yet.
-
-## Current read-only production-readiness record
-
-The exact four-source preflight was rerun on 2026-11-26 with the compiled production crawler and chunker after the standalone-page-number fix:
-
-| Source | Version | Result | Extracted content | Chunks | Notes |
-|---|---|---|---:|---:|---|
-| `https://docs.spring.io/spring-framework/reference/core.html` | `7.1.0` | complete | 909 characters, 1 retained page | 1 | Main content retained; navigation/header/footer/aside text removed. |
-| `https://docs.oracle.com/javaee/6/firstcup/doc/firstcup.pdf` | `1` | complete | 82,365 characters, 50 physical pages / 47 retained pages | 115 | Pages 10, 24, and 48 were standalone printed page numbers and were skipped; later pages retained physical numbers. |
-| `https://github.com/mkdocs/mkdocs/tree/2862536793b3c67d9d83c33e0dd6d50a791928f8/docs/user-guide` | `2862536793b3c67d9d83c33e0dd6d50a791928f8` | complete | 95,435 characters, 9 retained files | 123 | Immutable commit and bounded `docs/user-guide` scope verified. |
-| `https://story2-task1-source-failure.invalid/docs/` | `1` | failed as expected | DNS resolution failure | 0 | Failure is isolated by the batch service; no source result is successful. |
-
-The three successful sources total **239 chunks**. The service embeds each source independently with a batch size of 64, so the expected Gemini request count is `ceil(1/64) + ceil(115/64) + ceil(123/64) = 5`. The current preflight chunk text volume is approximately 215,009 characters. Using the project’s documented $0.15 per million input-token estimate, a rough four-characters-per-token estimate is about 53,752 tokens and $0.008; a conservative one-character-per-token upper estimate is about 215,009 tokens and $0.033. These are estimates only; provider tokenization, pricing tier, and usage accounting can differ. No Gemini request was made during preflight.
-
-The pre-attempt read-only PostgreSQL baseline was 8 documents, 8 versions, and 74 chunks. The post-attempt read-only state is 9 documents, 9 versions, and 75 chunks, all with 1536-dimensional embeddings. The only new persisted source is Spring Framework document 11, version 10, with one chunk and UTC fetch metadata. Oracle, MkDocs, and the `.invalid` source have no records. Eleven historical WEB chunks still have no `fetch_date`; no historical values were fabricated. An unrelated duplicate `documents.source_uri` for `https://docs.spring.io/spring-boot/` remains outside the approved source set.
-
-The approved batch response reported `sourceCount=4`, `succeeded=1`, and `failed=3`. The deliberate `.invalid` source failed with DNS resolution. Spring succeeded with one chunk. Oracle PDF extraction completed at 50 physical pages and 82,365 characters, then its embedding request returned HTTP 429. MkDocs fetched 9 files, then its embedding request returned HTTP 429. Existing logs do not include provider response headers such as `Retry-After`, so the exact quota/rate-limit cause is not observable from retained evidence. The sequence and code path establish that both 429s originated at the Gemini embedding call after source fetching, not at Oracle or GitHub persistence.
-
-The running `devdocs-ingest-dynamic` and `devdocs-document-service` containers were rebuilt and redeployed after the configuration-binding fix and remained healthy during the approved batch. The approved operational command was:
-
-```powershell
-docker compose build ingest-dynamic document-service
-docker compose up -d ingest-dynamic document-service
-```
-
-This targeted the dynamic-ingestion and document-service images so the create-only conflict protection was deployed together. It was executed before the batch. The batch was not retried after the valid-source failures.
-
-Exact proposed request payload:
+`POST /api/ingestion/dynamic/batch` (also available as the single-source form `POST /api/ingestion/dynamic`):
 
 ```json
 {
@@ -131,35 +58,81 @@ Exact proposed request payload:
 }
 ```
 
-## Product Owner demonstration plan
+The response is `{ sourceCount, succeeded, failed, results: [{ sourceUrl, succeeded, ingestion: { documentId, versionId, versionLabel, checksum, pagesCrawled, chunksStored, skipped, failures }, error }] }`.
 
-1. `docker compose ps`: all services are up and the health endpoints return UP.
-2. Submit the four-source payload above to `POST /api/ingestion/dynamic/batch` and show the per-source response: on a database that already holds the data, the `.invalid` source fails and the other three are skipped (idempotent).
-3. Show the WARN log line for the failed source (`docker logs devdocs-ingest-dynamic`).
-4. Run read-only SQL to show the documents, chunk counts, `source_url`/`fetch_date` metadata and PDF `pdf_page_number` values.
+The MkDocs source uses the `docs/user-guide` subtree at an immutable commit. The full `/docs` tree is larger than the 100,000-character limit, and is correctly rejected as incomplete.
 
-## Production ingestion under Ollama (2026-11-27)
+## 6. Automated tests
 
-This supersedes the Gemini 429 blocker above. After migration V4, the dynamic service runs with `EMBEDDING_PROVIDER=ollama` (`nomic-embed-text:137m-v1.5-fp16`, 768 dims, `chunks.embedding_ollama`). The exact four-source payload above was posted to `POST /api/ingestion/dynamic/batch` on the rebuilt containers, after a verified backup (`DevDocs-AI-backups/pre-story2-ollama-batch-20261127-180433.dump`).
+| Module | Command | Result (2026-12-02) |
+|---|---|---|
+| ingest-dynamic | `.\mvnw.cmd -f ingest-dynamic\pom.xml test` | **139 tests, 0 failures** |
+| document-service | `.\mvnw.cmd -f document-service\pom.xml test` | **17 tests, 0 failures** |
 
-| Source | Result run 1 | Document / version | Chunks | Run 2 |
+| Path | Tests |
+|---|---|
+| Success | `shouldExtractContentFromMainAndRemoveUnwantedElements`, `shouldExtractRemotePdfAsAnInternetSource`, `shouldPreservePdfPageNumberOnEveryChunk`, `fetchesRepositoryMarkdownDocumentsAndUsesBranchAsVersion`, `shouldCreateEmbeddingsAndStoreChunksWhenContentChanges`, `shouldFillOnlyMissingProviderEmbeddingsForUnchangedContent`, `shouldContinueBatchAfterOneSourceFails`, `shouldPersistPdfPageProvenanceWithAllRequiredMetadataFields` |
+| Failure | `shouldRejectPartialCrawlWithoutPersistingTruncatedSource`, `shouldRejectConflictingExistingVersionWithoutReplacingChunks`, `shouldNotCreateVersionOrStoreChunksWhenEmbeddingFails`, `shouldRejectChunkCountAboveConfiguredLimitBeforeDocumentWrites`, `shouldRejectBatchAboveConfiguredSourceLimitBeforeCrawling`, `shouldRejectPdfThatReachesTheSizeLimitInsteadOfTruncating`, `rejectsTruncatedRepositoryTreeWithoutFetchingFiles`, `rejectsRepositorySourceWhenAggregateTextLimitIsExceeded`, `shouldRejectMissingFetchDate`, `shouldRejectLocalhost` |
+
+## 7. Verification on the live system
+
+The batch in §5 was run on 2026-11-27, after a verified database backup, and has been re-run repeatedly since, most recently on 2026-12-02 through the gateway.
+
+| Source | First run | Document / version | Chunks | Re-runs |
 |---|---|---|---:|---|
-| `https://story2-task1-source-failure.invalid/docs/` | failed: "Website hostname could not be resolved." | none | 0 | failed (same) |
-| Spring Framework `core.html` `7.1.0` | succeeded; existing Gemini chunk matched by checksum, its NULL Ollama vector filled | 11 / 10 | 1 | skipped |
-| Oracle `firstcup.pdf` `1` | succeeded, new | 12 / 11 | 115 | skipped |
-| MkDocs `docs/user-guide` @ `2862536…` | succeeded, new | 13 / 12 | 123 | skipped |
+| `.invalid` (deliberate failure, placed first) | failed: "Website hostname could not be resolved." (WARN logged) | – | 0 | fails again, the batch continues |
+| Spring Framework `core.html` 7.1.0 (web page) | succeeded | 11 / 10 | 1 | skipped (unchanged) |
+| Oracle `firstcup.pdf` (remote PDF) | succeeded | 12 / 11 | 115 | skipped |
+| MkDocs `docs/user-guide` @ `2862536` (repository docs) | succeeded | 13 / 12 | 123 | skipped |
 
-Response run 1: `sourceCount=4, succeeded=3, failed=1`, HTTP 200 in 13.9 s. The failing source was first and did not stop the later sources (**AC4**). Run 2 left a full-table fingerprint unchanged; it covered content, metadata, both vector columns and the Ollama timestamps.
+- **Response:** `sourceCount=4, succeeded=3, failed=1`. A re-run leaves the whole chunks table byte-identical, verified with a fingerprint over content, metadata, vectors and timestamps.
+- **Metadata:**
+  - All 239 Story 2 chunks have `source_url` and a UTC `fetch_date`, at the metadata root and inside `page`.
+  - The 115 Oracle chunks have `pdf_page_number` values covering 47 distinct pages between 1 and 50. The three missing pages (10, 24 and 48) contain only a printed page number.
+  - MkDocs `source_url` points to the exact raw file at the pinned commit (9 files).
+- **Boilerplate:** across the 239 chunks there are no cookie-consent, "skip to content" or "edit on GitHub" strings. The only "All rights reserved" match is the Oracle PDF's own legal-notice page, which is genuine document content.
+- **Demo collection:** steps 2.1–2.3 pass through the gateway.
 
-**Database after the run.** There are 11 documents, 11 versions and 313 chunks (previously 9, 9 and 75). Gemini vectors: 75, unchanged; the fingerprint over the original 75 chunks equals the pre-V4 value `637317a5…`. Ollama vectors: 283, covering the 44 Story 1 chunks, the Spring chunk, and 238 new chunks. Thirty older chunks (documents 4, 5 and 8, outside both stories' sample sets) still have only Gemini vectors.
+## 8. Logging
 
-**AC1, three source types.** The web page, the remote PDF and the third-party repository docs are each persisted with Ollama vectors.
+| Level | Events |
+|---|---|
+| INFO | `Starting dynamic ingestion batch: sourceCount`; `Dynamic ingestion batch completed: sourceCount, succeeded, failed`; `Persisted web ingestion`; `Skipped unchanged web ingestion`; `Filled missing embeddings for unchanged web source` |
+| WARN | `Dynamic ingestion batch source failed: url, reason`; `Rejecting incomplete dynamic source`; `Rejecting conflicting web ingestion without modifying existing data`; `Repository documentation fetch failed`; `Web ingestion request failed` |
 
-**AC3, provenance.** All 239 Story 2 chunks have an ISO-8601 UTC `fetch_date` at both the metadata root and `page.fetch_date`. Spring and Oracle `source_url` equal the document source URI. MkDocs `source_url` is the specific raw file URL at the pinned commit, covering 9 files. The Spring chunk keeps its original 2026-11-26 fetch date, because the backfill does not rewrite metadata. All 115 Oracle chunks have `page.content_type=application/pdf` and a one-based `pdf_page_number` spanning 47 distinct pages from 1 to 50. The missing pages, 10, 24 and 48, are the documented standalone page-number artifacts. SQL `page_number` stays NULL, as V3 requires.
+URLs are sanitized before logging: user-info, query string and fragment are removed (`removesCredentialsQueryAndFragmentBeforeLogging`). Document text is never logged.
 
-**AC2, boilerplate.** Across the 239 chunks, marker searches found no cookie-consent, "skip to content" or "edit on GitHub" text. The single "All rights reserved" match is Oracle PDF page 2, which is the document's own legal-notice page and is retained as content.
+## 9. Limitations
 
-## Review follow-ups (2026-11-27)
+- **Recovery from a half-finished ingest.** Document creation, version creation and chunk insertion are separate calls. If chunk insertion fails after the version exists, that version has zero chunks, and every later run for the source reports a conflict. This is deliberate, because the service never deletes data on its own. To recover:
+  1. Confirm the version is empty: `SELECT count(*) FROM chunks WHERE version_id = <id>` returns 0.
+  2. Delete that version, and the document too if it has no other versions.
+  3. Re-run the source.
+- Eleven web chunks ingested before this task have no `fetch_date`, because the old ingestion path did not record one. No dates were invented for them.
+- Ingesting a new version of an existing source is Story 2 Task 2 (versioning), which is outside this scope. Today it returns a 409 conflict.
 
-- **Truncated GitHub trees.** If GitHub's recursive tree response has `truncated: true`, the fetcher records a failure and fetches no files. The source is then incomplete and nothing is persisted, so a partial repository can no longer pass as complete.
-- **Existing-source lookup.** `ingest-dynamic` finds an existing source with `GET /api/documents/web?sourceUri=…`, a new document-service endpoint that uses the V2 partial unique index and returns a list of zero or one documents. It no longer downloads every document. Verified live: the four-source batch re-ran with all three existing sources skipped and an unchanged database fingerprint.
+## 10. Baseline
+
+| Item | Status |
+|---|---|
+| Reviewed and merged to `main` | ✅ Self-review plus an independent review; see [status page](epic1-task1-status.md#review-record) |
+| Tests for success and failure paths | ✅ §6 |
+| No secrets; configuration documented | ✅ §4; `.env` is git-ignored |
+| Errors and key events logged | ✅ §8 |
+| Docs updated | ✅ This file and the README |
+| Demonstrated to the Product Owner | ⏳ Pending: [demo runbook](demo-runbook.md) steps 2.1–2.3 |
+
+## Appendix: history
+
+- **2026-11-26, Gemini path.** The first approved production run used Gemini embeddings (`models/gemini-embedding-001`, 1536-dim). Spring succeeded. Oracle and MkDocs were fetched correctly but failed at the Gemini embedding call with HTTP 429 (quota), so nothing was written for them. A targeted retry hit the same 429.
+  - From this episode the Gemini client gained sanitized 429 diagnostics and a bounded retry policy, which is off by default (`EMBEDDING_MAX_ATTEMPTS=1`).
+  - Read-only preflight at that time had already confirmed that the sources fit the limits:
+    - Spring: 909 characters after cleanup, down from 14,157.
+    - Oracle: 50 pages (47 kept), 82,365 characters, 115 chunks.
+    - MkDocs: 9 files, 95,435 characters, 123 chunks.
+- **2026-11-27, Ollama path.** After migration V4 added `chunks.embedding_ollama VECTOR(768)`, the same batch ran with local Ollama embeddings and succeeded (§7). The earlier Spring chunk was reused: its content matched, so only its missing Ollama vector was filled.
+- **2026-11-27, review fixes.** An independent review led to four fixes:
+  - A PDF that reaches the 5 MiB cap is now rejected instead of being silently truncated.
+  - A truncated GitHub tree listing now fails the source.
+  - Existing-source lookup now uses the indexed endpoint.
+  - The recovery procedure (§9) was documented.
